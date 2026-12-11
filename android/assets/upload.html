@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Send to the frame</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body { background: #0b0b0e; color: #fff; font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+         min-height: 100vh; display: flex; justify-content: center; }
+  .wrap { width: 100%; max-width: 420px; padding: 32px 20px 48px; }
+  .head { display: flex; align-items: center; gap: 14px; }
+  .logo { width: 48px; height: 48px; border-radius: 14px; flex: none;
+          background: linear-gradient(135deg, #ff8a3d 0%, #ff6900 100%);
+          display: flex; align-items: center; justify-content: center; font-size: 22px; }
+  h1 { font-size: 22px; font-weight: 700; }
+  .sub { font-size: 13px; color: rgba(255,255,255,.5); margin-top: 2px; }
+  .zone { margin-top: 22px; border: 2px dashed rgba(255,255,255,.16); border-radius: 18px;
+          background: rgba(255,255,255,.03); padding: 38px 18px; text-align: center; cursor: pointer; }
+  .zone.on { border-color: #ff8a3d; background: rgba(255,138,61,.1); }
+  .zone .ic { font-size: 34px; }
+  .zone .t1 { font-weight: 600; margin-top: 10px; }
+  .zone .t2 { font-size: 12px; color: rgba(255,255,255,.45); margin-top: 4px; }
+  .bar { height: 8px; border-radius: 99px; background: rgba(255,255,255,.1); overflow: hidden; margin-top: 18px; }
+  .bar > div { height: 100%; width: 0%; border-radius: 99px;
+               background: linear-gradient(90deg, #ff8a3d, #ff6900); transition: width .2s; }
+  .ptext { text-align: center; font-size: 12px; color: rgba(255,255,255,.5); margin-top: 6px; min-height: 16px; }
+  .bad { margin-top: 14px; border-radius: 12px; background: rgba(248,113,113,.12);
+         border: 1px solid rgba(248,113,113,.25); padding: 10px 12px; font-size: 12px; color: #fca5a5; }
+  .ok { margin-top: 18px; border-radius: 14px; background: rgba(52,211,153,.1);
+        border: 1px solid rgba(52,211,153,.3); padding: 14px; font-size: 14px; color: #6ee7b7;
+        text-align: center; display: none; }
+  input { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div class="logo">&#9723;</div>
+    <div>
+      <h1>Send to the frame</h1>
+      <div class="sub">Photos go to the TV over your Wi-Fi</div>
+    </div>
+  </div>
+
+  <div class="zone" id="zone">
+    <div class="ic">&#128247;</div>
+    <div class="t1">Tap to choose photos</div>
+    <div class="t2">JPG, PNG, WebP, GIF &middot; up to 30 MB each</div>
+  </div>
+  <input type="file" id="pick" accept="image/*" multiple>
+
+  <div class="bar"><div id="fill"></div></div>
+  <div class="ptext" id="ptext"></div>
+  <div class="bad" id="bad" style="display:none"></div>
+  <div class="ok" id="ok">All done &mdash; check the TV, they appear within seconds.</div>
+</div>
+
+<script>
+(function () {
+  var zone = document.getElementById("zone");
+  var pick = document.getElementById("pick");
+  var fill = document.getElementById("fill");
+  var ptext = document.getElementById("ptext");
+  var bad = document.getElementById("bad");
+  var ok = document.getElementById("ok");
+  var busy = false;
+
+  zone.addEventListener("click", function () { if (!busy) pick.click(); });
+  pick.addEventListener("change", function () {
+    if (pick.files && pick.files.length) send(Array.prototype.slice.call(pick.files));
+    pick.value = "";
+  });
+
+  function send(files) {
+    busy = true;
+    ok.style.display = "none";
+    var fails = [];
+    var done = 0;
+    var step = function () {
+      fill.style.width = Math.round((done / files.length) * 100) + "%";
+      ptext.textContent = done < files.length
+        ? "Sending\u2026 " + done + " / " + files.length
+        : "Finishing\u2026";
+      if (done < files.length) return;
+      if (fails.length) {
+        bad.style.display = "block";
+        bad.innerHTML = fails.map(function (f) {
+          return "<div>" + esc(f.name) + " &mdash; " + esc(f.reason) + "</div>";
+        }).join("");
+      } else {
+        bad.style.display = "none";
+        ok.style.display = "block";
+      }
+      ptext.textContent = "";
+      busy = false;
+    };
+    var i = 0;
+    var next = function () {
+      if (i >= files.length) { done = files.length; step(); return; }
+      var f = files[i++];
+      var url = "/upload?name=" + encodeURIComponent(f.name || "photo.jpg") +
+                "&type=" + encodeURIComponent(f.type || "image/jpeg");
+      fetch(url, { method: "POST", body: f })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (j) {
+          if (j && j.failed && j.failed.length) {
+            j.failed.forEach(function (x) { fails.push({ name: x.name || f.name, reason: x.reason || "rejected" }); });
+          }
+        })
+        .catch(function () { fails.push({ name: f.name, reason: "upload failed" }); })
+        .then(function () { done++; fill.style.width = Math.round((done / files.length) * 100) + "%"; next(); });
+    };
+    ptext.textContent = "Sending\u2026";
+    next();
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+})();
+</script>
+</body>
+</html>
